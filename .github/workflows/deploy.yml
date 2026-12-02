@@ -1,0 +1,49 @@
+name: Deploy Space Race
+on:
+  push:
+    branches: [main]
+    paths: ['*.zip', 'docs/**', '.github/workflows/deploy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare game
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, zipfile, stat
+          archives = list(pathlib.Path('.').glob('Starbound-Explorer-v*.zip'))
+          if not archives:
+              raise SystemExit('No game archive found')
+          def version(p):
+              return tuple(int(x) for x in re.findall(r'\d+', p.stem))
+          archive = max(archives, key=lambda p: (version(p), p.name))
+          target = pathlib.Path('_site')
+          target.mkdir()
+          with zipfile.ZipFile(archive) as z:
+              for entry in z.infolist():
+                  path = pathlib.PurePosixPath(entry.filename)
+                  if path.is_absolute() or '..' in path.parts or stat.S_ISLNK(entry.external_attr >> 16):
+                      raise SystemExit('Unsafe ZIP entry')
+              z.extractall(target)
+          if not (target / 'index.html').is_file():
+              raise SystemExit('ZIP must contain index.html at its root')
+          print('Deploying', archive)
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
+        id: deployment
